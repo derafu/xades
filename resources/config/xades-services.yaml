@@ -1,0 +1,60 @@
+# Optional wiring for apps using symfony/dependency-injection.
+# Import it from your own services.yaml:
+#
+#   imports:
+#       - { resource: '../vendor/derafu/xades/resources/config/xades-services.yaml' }
+
+# Service configuration conventions:
+# - Register a single implementation under its interface ID, with class: (or
+#   an approved factory), and reference dependencies by their interface IDs.
+# - Do not add concrete-class aliases or a second implementation registration.
+# - Keep services private unless direct container access is explicitly needed.
+# - Include the complete reusable graph; import dependency configurations when
+#   appropriate. Runtime products belong to factories, not shared services.
+# - Parameters use derafu.<package>.<concept>[.<detail>], with dots between levels
+#   and lowercase snake_case within a segment. Keep array keys aligned with the
+#   public API. Parameter naming does not rename service tags.
+# - Register collection members individually with explicit tags. Inject their
+#   tagged collection, using indexing/priority when needed. Configuration-data
+#   arrays are not service collections. _instanceof rules do not cross imports.
+#
+# Examples to adapt when the library needs parameters or plugin services:
+# parameters:
+#     derafu.xades.options: {}
+#     derafu.xades.paths: []
+#
+# Under a consumer service's arguments:
+#     $dependency: '@Derafu\Xades\Contract\DependencyInterface'
+#     $options: '%derafu.xades.options%'
+#     $plugins: !tagged_iterator { tag: derafu_xades.plugin, index_by: key }
+#
+# Under each plugin service (distinct implementations of a collection):
+#     tags:
+#         - { name: derafu_xades.plugin, key: example, priority: 0 }
+#
+services:
+
+    _defaults:
+        autowire: true
+        autoconfigure: true
+        public: false
+
+    # The versions of XAdES that the package has; the first one is the default.
+    Derafu\Xades\Contract\VersionRegistryInterface:
+        class: Derafu\Xades\Service\VersionRegistry
+
+    # Needs the services of derafu/signature and the clock (`Psr\Clock\ClockInterface`, in
+    # derafu/date), that the application imports: the clock gives the signing time.
+    Derafu\Xades\Contract\XadesSignerInterface:
+        class: Derafu\Xades\Service\XadesSigner
+
+    Derafu\Xades\Contract\XadesValidatorInterface:
+        class: Derafu\Xades\Service\XadesValidator
+
+    # Feeds resources/translations into the consuming app's Translator (the
+    # app must pass $resourceProviders: !tagged_iterator
+    # derafu_translation.resource_provider to TranslatorFactory::create(),
+    # see derafu/translation's translation-services.yaml). The tag is
+    # explicit because _instanceof does not propagate across imported files.
+    Derafu\Xades\Translation\XadesTranslationResourceProvider:
+        tags: ['derafu_translation.resource_provider']
