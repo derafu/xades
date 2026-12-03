@@ -12,6 +12,8 @@ declare(strict_types=1);
 
 namespace Derafu\TestsXades;
 
+use Derafu\Certificate\Service\CertificateFaker;
+use Derafu\Certificate\Service\CertificateLoader;
 use Derafu\Date\Service\FixedClock;
 use Derafu\Signature\Service\SignatureGenerator;
 use Derafu\TestsXades\Support\UsesXades;
@@ -40,6 +42,8 @@ use Derafu\Xml\Service\XmlEncoder;
 use Derafu\Xml\Service\XmlService;
 use Derafu\Xml\Service\XmlValidator;
 use Derafu\Xml\XmlDocument;
+use OpenSSLAsymmetricKey;
+use OpenSSLCertificateSigningRequest;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\UsesNamespace;
@@ -379,5 +383,121 @@ final class XadesSignerTest extends TestCase
         $options = XadesOptions::resolve(['signature_id' => 'x'], new VersionRegistry());
 
         $this->assertSame('x', $options->signatureId);
+    }
+
+    public function testPropertiesAreSignedWithTheCanonicalForm(): void
+    {
+        $signed = $this->signer->sign(self::DOCUMENT, $this->certificate);
+
+        $this->assertSame(
+            'http://www.w3.org/TR/2001/REC-xml-c14n-20010315',
+            $this->xpath($signed)->text('//ds:Reference[@Type="' . QualifyingPropertiesBuilder::SIGNED_PROPERTIES_TYPE . '"]/ds:Transforms/ds:Transform/@Algorithm')
+        );
+    }
+
+    public function testEveryReferenceOfTheSignatureIsKeptAndTheOneOfThePropertiesIsTheLast(): void
+    {
+        $signed = $this->signer->sign('<Root><Doc Id="A"/><Doc Id="B"/></Root>', $this->certificate, ['signature' => ['references' => [
+            ['uri' => '#A', 'id' => 'ra'],
+            ['uri' => '#B', 'id' => 'rb'],
+        ]]]);
+
+        $xpath = $this->xpath($signed);
+        $this->assertSame(3, $xpath->count('//ds:SignedInfo/ds:Reference'));
+        $this->assertSame('#A', $xpath->text('//ds:SignedInfo/ds:Reference[1]/@URI'));
+        $this->assertSame('#B', $xpath->text('//ds:SignedInfo/ds:Reference[2]/@URI'));
+        $this->assertSame('#xades-signature-1-signed-properties', $xpath->text('//ds:SignedInfo/ds:Reference[3]/@URI'));
+        $this->assertTrue($this->validator->validate($signed)->isValid());
+    }
+
+    public function testEveryObjectOfTheSignatureIsKeptAndTheOneOfThePropertiesIsTheLast(): void
+    {
+        $signed = $this->signer->sign(self::DOCUMENT, $this->certificate, ['signature' => ['objects' => [['xml' => '<One>1</One>'], ['xml' => '<Two>2</Two>']]]]);
+
+        $xpath = $this->xpath($signed);
+        $this->assertSame(3, $xpath->count('//ds:Signature/ds:Object'));
+        $this->assertSame('1', $xpath->text('//ds:Signature/ds:Object[1]'));
+        $this->assertSame('2', $xpath->text('//ds:Signature/ds:Object[2]'));
+        $this->assertSame(1, $xpath->count('//ds:Signature/ds:Object[3]/xades:QualifyingProperties'));
+    }
+
+    /**
+     * @return array<string, array{array<string, mixed>, string}>
+     */
+    public static function keyTypeProvider(): array
+    {
+        return [
+            'ec' => [['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1'], 'http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256'],
+            'dsa' => [['private_key_type' => OPENSSL_KEYTYPE_DSA, 'private_key_bits' => 1024], 'http://www.w3.org/2009/xmldsig11#dsa-sha256'],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $key
+     */
+    #[DataProvider('keyTypeProvider')]
+    public function testSignatureAlgorithmFollowsTheTypeOfTheKey(array $key, string $algorithm): void
+    {
+        $pair = openssl_pkey_new($key);
+        $this->assertInstanceOf(OpenSSLAsymmetricKey::class, $pair);
+        $request = openssl_csr_new(['CN' => 'Key Bot'], $pair, ['digest_alg' => 'sha256']);
+        $this->assertInstanceOf(OpenSSLCertificateSigningRequest::class, $request);
+        // The request takes the key by reference.
+        $this->assertInstanceOf(OpenSSLAsymmetricKey::class, $pair);
+        $x509 = openssl_csr_sign($request, null, $pair, 1, ['digest_alg' => 'sha256']);
+        $this->assertNotFalse($x509);
+        openssl_x509_export($x509, $pem);
+        openssl_pkey_export($pair, $private);
+        $certificate = (new CertificateLoader())->loadFromArray(['cert' => $pem, 'pkey' => $private]);
+
+        $signed = $this->signer->sign(self::DOCUMENT, $certificate);
+
+        $this->assertSame($algorithm, $this->xpath($signed)->text('//ds:SignatureMethod/@Algorithm'));
+        $this->assertTrue($this->validator->validate($signed)->isValid());
+    }
+
+    public function testCertificatesOfTheChainAreInTheSignedPropertiesWhenTheyAreAsked(): void
+    {
+        $issuer = (new CertificateFaker(new CertificateLoader()))->createFake('1-9', 'Issuer Bot');
+        $withChain = (new CertificateLoader())->loadFromArray([
+            'cert' => $this->certificate->getCertificate(),
+            'pkey' => $this->certificate->getPrivateKey(),
+            'chain' => [$issuer->getCertificate()],
+        ]);
+
+        $without = $this->signer->sign(self::DOCUMENT, $withChain);
+        $with = $this->signer->sign(self::DOCUMENT, $withChain, ['certificate_chain' => true]);
+
+        $this->assertSame(1, $this->xpath($without)->count('//xades:Cert'));
+        $this->assertSame(2, $this->xpath($with)->count('//xades:Cert'));
+        $this->assertTrue($this->validator->validate($with)->isValid());
+    }
+
+    public function testCommitmentQualifiersAreWrittenOnlyWhenTheyAreGiven(): void
+    {
+        $signed = $this->signer->sign(self::DOCUMENT, $this->certificate, ['commitment_type_indications' => [
+            ['type' => ['identifier' => 'urn:with'], 'qualifiers' => ['q1', 'q2']],
+            ['type' => ['identifier' => 'urn:without']],
+        ]]);
+
+        $xpath = $this->xpath($signed);
+        $this->assertSame(1, $xpath->count('//xades:CommitmentTypeQualifiers'));
+        $this->assertSame(2, $xpath->count('//xades:CommitmentTypeIndication[1]/xades:CommitmentTypeQualifiers/xades:CommitmentTypeQualifier'));
+        $this->assertSame('q2', $xpath->text('//xades:CommitmentTypeQualifier[2]'));
+        $this->assertSame(0, $xpath->count('//xades:CommitmentTypeIndication[2]/xades:CommitmentTypeQualifiers'));
+    }
+
+    public function testTextContentIsNotXmlByDefault(): void
+    {
+        $this->assertFalse((new XmlContent('text'))->isXml);
+    }
+
+    public function testRootOfThePropertiesDeclaresTheNamespaces(): void
+    {
+        $xml = $this->signer->options($this->certificate)['objects'][0]['xml'];
+
+        $this->assertMatchesRegularExpression('/^<xades:QualifyingProperties [^>]*xmlns:xades="' . preg_quote(self::NS, '/') . '"/', $xml);
+        $this->assertMatchesRegularExpression('/^<xades:QualifyingProperties [^>]*xmlns:ds="http:\/\/www\.w3\.org\/2000\/09\/xmldsig#"/', $xml);
+        $this->assertStringContainsString('<ds:DigestMethod', $xml);
     }
 }

@@ -413,4 +413,182 @@ final class XadesValidatorTest extends TestCase
 
         $this->assertSame([], $this->messages($signed));
     }
+
+    public function testSignatureThatIsTheRootOfTheDocumentIsChecked(): void
+    {
+        $signed = self::mutate($this->signer->sign(self::DOCUMENT, $this->certificate), static fn (DOMXPath $x) => self::remove($x, '//ds:Object'));
+        $source = new DOMDocument();
+        $source->loadXML($signed);
+        $signature = $source->getElementsByTagNameNS('http://www.w3.org/2000/09/xmldsig#', 'Signature')->item(0);
+        $this->assertNotNull($signature);
+        $alone = new DOMDocument();
+        $alone->appendChild($alone->importNode($signature, true));
+
+        $report = $this->validator->validate((string) $alone->saveXML());
+
+        $this->assertCount(1, $report->getSignatures());
+        $this->assertSame(['The signature does not have XAdES properties.'], array_map(static fn (XadesException $e): string => $e->getMessage(), $report->getIssues()));
+    }
+
+    public function testIssuesBeforeTheMissingSignedPropertiesAreKept(): void
+    {
+        $signed = self::mutate($this->sign(), static function (DOMXPath $x): void {
+            self::node($x, '//xades:QualifyingProperties')->setAttribute('Target', '#other');
+            self::remove($x, '//xades:SignedProperties');
+            self::remove($x, '//ds:Reference[@Type]');
+        });
+
+        $this->assertSame([
+            'The target "#other" of the XAdES properties is not the Id of their signature ("#xades-signature-1").',
+            'The XAdES properties do not have SignedProperties.',
+        ], $this->messages($signed));
+    }
+
+    public function testEveryIssueOfTheSignatureProperties(): void
+    {
+        $signed = self::mutate($this->sign(), static function (DOMXPath $x): void {
+            self::node($x, '//xades:SigningTime')->nodeValue = 'tomorrow';
+            self::remove($x, '//xades:SigningCertificate');
+        });
+
+        $this->assertSame([
+            'The SigningTime "tomorrow" of the signed properties is not a date and time.',
+            'The signed properties do not have the certificate of the signer (SigningCertificate or SigningCertificateV2).',
+        ], $this->messages($signed));
+    }
+
+    public function testEveryCertificateOfTheMixedVersionsIsCheckedAgainstTheMissingCertificateOfTheSignature(): void
+    {
+        $signed = self::mutate($this->sign(), static function (DOMXPath $x, DOMDocument $document): void {
+            $v1 = self::node($x, '//xades:SigningCertificate');
+            $v2 = $document->createElementNS(self::NS, 'xades:SigningCertificateV2');
+            $v1->parentNode?->appendChild($v2);
+            self::remove($x, '//ds:KeyInfo');
+        });
+
+        $messages = array_filter($this->messages($signed), static fn (string $m): bool => $m === 'The signature does not have a certificate to check the one of the signed properties.');
+
+        $this->assertCount(2, $messages);
+    }
+
+    public function testPropertiesWithTheCertificatesOfTwoVersionsAreReportedWithTheFirstOne(): void
+    {
+        $signed = self::mutate($this->sign(), static function (DOMXPath $x, DOMDocument $document): void {
+            $v1 = self::node($x, '//xades:SigningCertificate');
+            $v1->parentNode?->appendChild($document->createElementNS(self::NS, 'xades:SigningCertificateV2'));
+        });
+
+        $messages = array_map(static fn (XadesException $e): string => $e->getMessage(), $this->strictValidator->validate($signed)->getIssues());
+        $schema = array_values(array_filter($messages, static fn (string $m): bool => str_contains($m, 'do not follow the schema')));
+
+        $this->assertNotSame([], $schema);
+        $this->assertStringStartsWith('The XAdES properties do not follow the schema of the version 1.3.2: ', $schema[0]);
+    }
+
+    public function testPropertiesThatFollowTheSchemaOfAnotherVersionAreConformant(): void
+    {
+        // The street address is only in the schema of the revision of 2016.
+        $signed = self::mutate($this->sign(), static function (DOMXPath $x, DOMDocument $document): void {
+            $place = $document->createElementNS(self::NS, 'xades:SignatureProductionPlaceV2');
+            $place->appendChild($document->createElementNS(self::NS, 'xades:StreetAddress', 'Calle 1'));
+            self::node($x, '//xades:SigningCertificate')->after($place);
+        });
+
+        $this->assertSame([], array_map(static fn (XadesException $e): string => $e->getMessage(), $this->strictValidator->validate($signed)->getIssues()));
+    }
+
+    public function testMessagesOfTheSchemaHaveNoTrailingWhitespace(): void
+    {
+        $signed = self::mutate($this->sign(), static function (DOMXPath $x, DOMDocument $document): void {
+            self::node($x, '//xades:SignedSignatureProperties')->appendChild($document->createElementNS(self::NS, 'xades:Unexpected'));
+        });
+
+        $messages = array_map(static fn (XadesException $e): string => $e->getMessage(), $this->strictValidator->validate($signed)->getIssues());
+
+        $this->assertNotSame([], $messages);
+        foreach ($messages as $message) {
+            $this->assertSame(rtrim($message), $message);
+        }
+    }
+
+    /**
+     * @return array<string, array{bool}>
+     */
+    public static function libxmlProvider(): array
+    {
+        return ['internal errors on' => [true], 'internal errors off' => [false]];
+    }
+
+    #[DataProvider('libxmlProvider')]
+    public function testErrorsOfLibxmlAreLeftAsTheyWere(bool $internal): void
+    {
+        $broken = self::mutate($this->sign(), static function (DOMXPath $x, DOMDocument $document): void {
+            self::node($x, '//xades:SignedSignatureProperties')->appendChild($document->createElementNS(self::NS, 'xades:Unexpected'));
+        });
+        $valid = $this->sign();
+
+        $before = libxml_use_internal_errors($internal);
+        try {
+            foreach ([$valid, $broken] as $signed) {
+                $this->strictValidator->validate($signed);
+
+                $this->assertSame($internal, libxml_use_internal_errors());
+                $this->assertSame([], libxml_get_errors());
+            }
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($before);
+        }
+    }
+
+    public function testReferencesAreFoundByAnyOfTheirIds(): void
+    {
+        $signed = $this->signer->sign('<Root><Doc Id="A"/><Doc Id="B"/></Root>', $this->certificate, [
+            'data_object_formats' => [['reference' => '#second']],
+            'commitment_type_indications' => [['type' => ['identifier' => 'urn:c'], 'object_references' => ['#first', '#second']]],
+            'signature' => ['references' => [['uri' => '#A', 'id' => 'first'], ['uri' => '#B', 'id' => 'second']]],
+        ]);
+
+        $this->assertSame([], $this->messages($signed));
+    }
+
+    public function testObjectReferencesAreReadWithoutTheWhitespaceAround(): void
+    {
+        $signed = self::mutate($this->sign(), static fn (DOMXPath $x) => self::node($x, '//xades:CommitmentTypeIndication/xades:ObjectReference')->nodeValue = "\n  #r  \n");
+
+        $this->assertSame([], $this->messages($signed));
+    }
+
+    public function testSignaturesOfTheReportAreAListWhateverTheirKeys(): void
+    {
+        $results = $this->validator->validate($this->sign())->getSignatures();
+
+        $report = new XadesReport([7 => $results[0]], [3 => []]);
+
+        $this->assertSame([0], array_keys($report->getSignatures()));
+    }
+
+    public function testIssuerSerialWithOnlyOneOfItsPartsIsMissingItsElement(): void
+    {
+        $withoutIssuer = self::mutate($this->sign(), static fn (DOMXPath $x) => self::remove($x, '//xades:IssuerSerial/ds:X509IssuerName'));
+        $withoutSerial = self::mutate($this->sign(), static fn (DOMXPath $x) => self::remove($x, '//xades:IssuerSerial/ds:X509SerialNumber'));
+
+        $expected = ['The Cert of the signature properties does not have its IssuerSerial.'];
+        $this->assertSame($expected, $this->messages($withoutIssuer));
+        $this->assertSame($expected, $this->messages($withoutSerial));
+    }
+
+    public function testSerialAndIssuerThatAreNotTheOnesOfTheCertificateAreBothReported(): void
+    {
+        $signed = self::mutate($this->sign(), static function (DOMXPath $x): void {
+            self::node($x, '//xades:IssuerSerial/ds:X509IssuerName')->nodeValue = 'CN=Other';
+            self::node($x, '//xades:IssuerSerial/ds:X509SerialNumber')->nodeValue = '1';
+        });
+
+        $messages = $this->messages($signed);
+
+        $this->assertCount(2, $messages);
+        $this->assertStringStartsWith('The serial number "1"', $messages[0]);
+        $this->assertStringStartsWith('The issuer "CN=Other"', $messages[1]);
+    }
 }

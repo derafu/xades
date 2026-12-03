@@ -14,6 +14,7 @@ namespace Derafu\TestsXades;
 
 use Derafu\TestsXades\Support\UsesXades;
 use Derafu\Xades\Exception\XadesException;
+use Derafu\Xades\Property\AttributeCertificate;
 use Derafu\Xades\Property\ProductionPlace;
 use Derafu\Xades\Property\SignerRole;
 use Derafu\Xades\Property\XmlContent;
@@ -25,6 +26,7 @@ use Derafu\Xades\Version\Version132;
 use Derafu\Xades\Version\Version132Rev201601;
 use DOMDocument;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\UsesNamespace;
 use PHPUnit\Framework\TestCase;
 
@@ -140,5 +142,90 @@ final class VersionsTest extends TestCase
         $this->assertSame('2', Dom::text($root, 'x', 'urn:b'));
         $this->assertNull(Dom::child($root, 'y'));
         $this->assertNull(Dom::text($root, 'y'));
+    }
+
+    public function testVersion132WritesEveryFieldOfThePlaceThatIsGiven(): void
+    {
+        $writer = new XmlWriter(self::NS);
+
+        $full = (new Version132())->writeProductionPlace($writer, new ProductionPlace('Santiago', null, 'RM', '8320000', 'Chile'));
+        $city = (new Version132())->writeProductionPlace($writer, new ProductionPlace('Santiago'));
+
+        $this->assertSame('Santiago', Dom::text($full, 'City', self::NS));
+        $this->assertSame('RM', Dom::text($full, 'StateOrProvince', self::NS));
+        $this->assertSame('8320000', Dom::text($full, 'PostalCode', self::NS));
+        $this->assertSame('Chile', Dom::text($full, 'CountryName', self::NS));
+        $this->assertSame('Santiago', Dom::text($city, 'City', self::NS));
+        $this->assertCount(1, $city->childNodes);
+    }
+
+    public function testRevision201601WritesOnlyTheFieldsOfThePlaceThatAreGiven(): void
+    {
+        $place = (new Version132Rev201601())->writeProductionPlace(new XmlWriter(self::NS), new ProductionPlace(city: 'Santiago', countryName: 'Chile'));
+
+        $this->assertCount(2, $place->childNodes);
+        $this->assertSame('Chile', Dom::text($place, 'CountryName', self::NS));
+    }
+
+    /**
+     * @return array<string, array{Version132|Version132Rev201601, string}>
+     */
+    public static function versionObjectProvider(): array
+    {
+        return [
+            '1.3.2' => [new Version132(), 'CertifiedRoles'],
+            '1.3.2-201601' => [new Version132Rev201601(), 'CertifiedRolesV2'],
+        ];
+    }
+
+    #[DataProvider('versionObjectProvider')]
+    public function testRoleWritesCertifiedRolesOnlyWhenItHasThem(AbstractVersion $version, string $name): void
+    {
+        $writer = new XmlWriter(self::NS);
+
+        $without = $version->writeSignerRole($writer, new SignerRole([new XmlContent('c')]));
+        $with = $version->writeSignerRole($writer, new SignerRole([new XmlContent('c')], [new AttributeCertificate('QQ==')]));
+
+        $this->assertNull(Dom::child($without, $name, self::NS));
+        $this->assertNotNull(Dom::child($with, $name, self::NS));
+    }
+
+    public function testRevision201601WritesTheSignedAssertionsOnlyWhenTheRoleHasThem(): void
+    {
+        $writer = new XmlWriter(self::NS);
+        $version = new Version132Rev201601();
+
+        $without = $version->writeSignerRole($writer, new SignerRole([new XmlContent('c')]));
+        $with = $version->writeSignerRole($writer, new SignerRole([new XmlContent('c')], [], [new XmlContent('a')]));
+
+        $this->assertNull(Dom::child($without, 'SignedAssertions', self::NS));
+        $this->assertNotNull(Dom::child($with, 'SignedAssertions', self::NS));
+    }
+
+    public function testWriterWritesTheElementsOfXmlSignatureWithTheirPrefixAndTheNamespacesInTheRoot(): void
+    {
+        $writer = new XmlWriter(self::NS);
+
+        $root = $writer->root('QualifyingProperties', ['Target' => '#a'], [
+            $writer->element('A', [], [$writer->ds('D1', [], 'x'), $writer->ds('D2', [], 'y')]),
+        ]);
+
+        $this->assertSame(
+            '<xades:QualifyingProperties xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:xades="' . self::NS . '" Target="#a">'
+            . '<xades:A><ds:D1>x</ds:D1><ds:D2>y</ds:D2></xades:A></xades:QualifyingProperties>',
+            $writer->save($root)
+        );
+    }
+
+    public function testRootDeclaresTheNamespaceOfXmlSignatureEvenIfItDoesNotUseIt(): void
+    {
+        $writer = new XmlWriter(self::NS);
+
+        $output = $writer->save($writer->root('QualifyingProperties', [], [$writer->element('A')]));
+
+        $this->assertSame(
+            '<xades:QualifyingProperties xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:xades="' . self::NS . '"><xades:A></xades:A></xades:QualifyingProperties>',
+            $output
+        );
     }
 }

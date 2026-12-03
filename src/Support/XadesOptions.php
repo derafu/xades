@@ -201,8 +201,8 @@ final class XadesOptions
             throw self::invalid('"signature_policy" must be "implied" or an array with the policy.');
         }
 
-        $policy = self::map($value, 'signature_policy');
-        self::assertKeys($policy, ['identifier', 'identifier_qualifier', 'description', 'documentation_references', 'digest_algorithm', 'digest', 'document', 'transforms', 'qualifiers'], 'signature_policy');
+        $policy = self::map($value, '"signature_policy"');
+        self::assertKeys($policy, ['identifier', 'identifier_qualifier', 'description', 'documentation_references', 'digest_algorithm', 'digest', 'document', 'transforms', 'qualifiers'], '"signature_policy"');
 
         $algorithm = $policy['digest_algorithm'] ?? 'sha256';
         if (!is_string($algorithm) || !isset(Algorithms::DIGESTS[$algorithm])) {
@@ -230,7 +230,7 @@ final class XadesOptions
                 'qualifier' => $policy['identifier_qualifier'] ?? null,
                 'description' => $policy['description'] ?? null,
                 'documentation_references' => $policy['documentation_references'] ?? [],
-            ], 'signature_policy'),
+            ], '"signature_policy"'),
             transforms: self::strings($policy['transforms'] ?? [], 'the "transforms" of "signature_policy"'),
             digestAlgorithm: $algorithm,
             digest: $digest,
@@ -244,8 +244,8 @@ final class XadesOptions
             return null;
         }
 
-        $place = self::map($value, 'signature_production_place');
-        self::assertKeys($place, ['city', 'street_address', 'state_or_province', 'postal_code', 'country_name'], 'signature_production_place');
+        $place = self::map($value, '"signature_production_place"');
+        self::assertKeys($place, ['city', 'street_address', 'state_or_province', 'postal_code', 'country_name'], '"signature_production_place"');
         $fields = [];
         foreach (['city', 'street_address', 'state_or_province', 'postal_code', 'country_name'] as $key) {
             $fields[$key] = self::optionalString($place[$key] ?? null, 'the "' . $key . '" of "signature_production_place"');
@@ -263,8 +263,8 @@ final class XadesOptions
             return null;
         }
 
-        $role = self::map($value, 'signer_role');
-        self::assertKeys($role, ['claimed_roles', 'certified_roles', 'signed_assertions'], 'signer_role');
+        $role = self::map($value, '"signer_role"');
+        self::assertKeys($role, ['claimed_roles', 'certified_roles', 'signed_assertions'], '"signer_role"');
         $claimed = array_map(static fn (mixed $item): XmlContent => self::content($item, 'a claimed role'), self::list($role['claimed_roles'] ?? [], 'the "claimed_roles" of "signer_role"'));
         $certified = array_map(self::attributeCertificate(...), self::list($role['certified_roles'] ?? [], 'the "certified_roles" of "signer_role"'));
         $assertions = array_map(static fn (mixed $item): XmlContent => self::content($item, 'a signed assertion'), self::list($role['signed_assertions'] ?? [], 'the "signed_assertions" of "signer_role"'));
@@ -282,7 +282,7 @@ final class XadesOptions
     {
         $formats = [];
         foreach (self::list($value, '"data_object_formats"') as $index => $item) {
-            $name = 'data_object_formats[' . $index . ']';
+            $name = '"data_object_formats[' . $index . ']"';
             $format = self::map($item, $name);
             self::assertKeys($format, ['reference', 'description', 'object_identifier', 'mime_type', 'encoding'], $name);
             $reference = self::objectReference($format['reference'] ?? null, 'the "reference" of ' . $name);
@@ -307,7 +307,7 @@ final class XadesOptions
     {
         $commitments = [];
         foreach (self::list($value, '"commitment_type_indications"') as $index => $item) {
-            $name = 'commitment_type_indications[' . $index . ']';
+            $name = '"commitment_type_indications[' . $index . ']"';
             $commitment = self::map($item, $name);
             self::assertKeys($commitment, ['type', 'object_references', 'qualifiers'], $name);
             $commitments[] = new CommitmentType(
@@ -358,6 +358,9 @@ final class XadesOptions
             return new PolicyQualifier(uri: $item);
         }
 
+        if (!is_array($item)) {
+            throw self::invalid('a qualifier of "signature_policy" is a text (its "uri"), or an array with its "uri" or its "user_notice".');
+        }
         $qualifier = self::map($item, 'a qualifier of "signature_policy"');
         self::assertKeys($qualifier, ['uri', 'user_notice'], 'a qualifier of "signature_policy"');
         if (isset($qualifier['uri']) === isset($qualifier['user_notice'])) {
@@ -393,6 +396,9 @@ final class XadesOptions
             return new XmlContent($item);
         }
 
+        if (!is_array($item)) {
+            throw self::invalid($name . ' is a text, or an array with its "xml".');
+        }
         $content = self::map($item, $name);
         self::assertKeys($content, ['xml'], $name);
         $xml = $content['xml'] ?? null;
@@ -424,6 +430,9 @@ final class XadesOptions
             return new AttributeCertificate(self::base64($item, 'a certified role'));
         }
 
+        if (!is_array($item)) {
+            throw self::invalid('a certified role is a certificate in base64, or an array with its "certificate".');
+        }
         $certificate = self::map($item, 'a certified role');
         self::assertKeys($certificate, ['certificate', 'id', 'encoding'], 'a certified role');
         $value = $certificate['certificate'] ?? null;
