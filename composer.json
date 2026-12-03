@@ -34,17 +34,17 @@
         "derafu/translation": "dev-main",
         "derafu/value": "dev-main",
         "derafu/xml": "dev-main",
-        "symfony/options-resolver": "^8.1"
+        "symfony/options-resolver": "^8.2"
     },
     "require-dev": {
         "ext-xdebug": "*",
         "friendsofphp/php-cs-fixer": "^3.95",
         "phpstan/phpstan": "^2.3",
         "phpunit/phpunit": "^13.4",
-        "symfony/config": "^8.1",
-        "symfony/dependency-injection": "^8.1",
-        "symfony/yaml": "^8.1",
-        "nikic/php-parser": "^5.9"
+        "symfony/config": "^8.2",
+        "symfony/dependency-injection": "^8.2",
+        "symfony/yaml": "^8.2",
+        "nikic/php-parser": "^5.10"
     },
     "scripts": {
         "docs": "php tools/phpdocumentor run --config=phpdoc.xml",
@@ -52,7 +52,7 @@
         "phpcs-fix": "vendor/bin/php-cs-fixer fix -v --config=php-cs-fixer.php",
         "phpcs": "vendor/bin/php-cs-fixer fix -v --dry-run --diff --config=php-cs-fixer.php",
         "phpstan": "vendor/bin/phpstan analyse --configuration=phpstan.neon --memory-limit=1G",
-        "phpstan-export": "vendor/bin/phpstan analyse --configuration=phpstan.neon --level 9 --generate-baseline"
+        "phpstan-export": "vendor/bin/phpstan analyse --configuration=phpstan.neon --level 10 --generate-baseline"
     },
     "minimum-stability": "dev",
     "prefer-stable": true,

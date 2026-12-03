@@ -17,7 +17,7 @@ use DateTimeInterface;
 use Derafu\Config\Contract\OptionsInterface;
 use Derafu\Config\Options;
 use Derafu\Date\Exception\DateException;
-use Derafu\Date\Support\DateParser;
+use Derafu\Date\Service\DateParser;
 use Derafu\Signature\Support\Algorithms;
 use Derafu\Value\ValueType;
 use Derafu\Xades\Contract\VersionRegistryInterface;
@@ -183,7 +183,7 @@ final class XadesOptions
         }
 
         try {
-            return DateParser::parse(ValueType::string()->parse($value, 'signing_time'));
+            return (new DateParser())->parse(ValueType::string()->parse($value, 'signing_time'));
         } catch (DateException $e) {
             throw self::invalid('"signing_time" is not a date: ' . $e->getMessage());
         }

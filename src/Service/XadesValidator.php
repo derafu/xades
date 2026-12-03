@@ -16,7 +16,7 @@ use Derafu\Certificate\Certificate;
 use Derafu\Certificate\Exception\CertificateException;
 use Derafu\Config\Contract\OptionsInterface;
 use Derafu\Date\Exception\DateException;
-use Derafu\Date\Support\DateParser;
+use Derafu\Date\Service\DateParser;
 use Derafu\Signature\Contract\SignatureValidatorInterface;
 use Derafu\Signature\Support\SignatureElements;
 use Derafu\Xades\Contract\VersionRegistryInterface;
@@ -232,7 +232,7 @@ final class XadesValidator implements XadesValidatorInterface
 
         try {
             if (preg_match(self::XSD_DATE_TIME, $time) === 1) {
-                DateParser::parse($time);
+                (new DateParser())->parse($time);
 
                 return [];
             }
